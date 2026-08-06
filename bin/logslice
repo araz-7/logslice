@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../lib/timewindow.sh
+source "$SCRIPT_DIR/../lib/timewindow.sh"
+
+usage() {
+  cat <<'USAGE'
+Usage: logslice --from TIME --to TIME [--input PATH] [--output PATH] [--keep-unmatched]
+
+Slice log lines by a half-open time window. TIME is epoch seconds or
+ISO-8601 UTC such as 2025-03-01T10:00:00Z. The start is included and
+the end is excluded.
+USAGE
+}
+
+filter_log() {
+  awk -v from="$from" -v to="$to" -v mode="$mode" -v keep="$keep_unmatched" '
+    function normalize_iso(value) {
+      gsub(/ /, "T", value)
+      sub(/Z$/, "", value)
+      return value
+    }
+    function timestamp_of(line,   value) {
+      if (mode == "epoch") {
+        if (match(line, /^[0-9]+/)) {
+          return substr(line, RSTART, RLENGTH) + 0
+        }
+        return ""
+      }
+      if (match(line, /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T ][0-9][0-9]:[0-9][0-9]:[0-9][0-9]/)) {
+        value = substr(line, RSTART, RLENGTH)
+        gsub(/ /, "T", value)
+        return value
+      }
+      return ""
+    }
+    BEGIN {
+      from_norm = normalize_iso(from)
+      to_norm = normalize_iso(to)
+    }
+    {
+      stamp = timestamp_of($0)
+      if (stamp == "") {
+        if (keep == 1) print
+        next
+      }
+      if (mode == "epoch") {
+        if (stamp + 0 >= from + 0 && stamp + 0 < to + 0) print
+      } else {
+        if (stamp >= from_norm && stamp < to_norm) print
+      }
+    }
+  ' "$@"
+}
+
+from=""
+to=""
+input=""
+output="-"
+keep_unmatched=0
+
+while (($# > 0)); do
+  case "$1" in
+    --from)
+      [[ $# -ge 2 ]] || { tw_usage_error '--from needs a value'; exit 2; }
+      from=$2
+      shift 2
+      ;;
+    --to)
+      [[ $# -ge 2 ]] || { tw_usage_error '--to needs a value'; exit 2; }
+      to=$2
+      shift 2
+      ;;
+    --input)
+      [[ $# -ge 2 ]] || { tw_usage_error '--input needs a value'; exit 2; }
+      input=$2
+      shift 2
+      ;;
+    --output)
+      [[ $# -ge 2 ]] || { tw_usage_error '--output needs a value'; exit 2; }
+      output=$2
+      shift 2
+      ;;
+    --keep-unmatched)
+      keep_unmatched=1
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      tw_usage_error "unknown option: $1"
+      exit 2
+      ;;
+    *)
+      if [[ -n $input ]]; then
+        tw_usage_error "unexpected argument: $1"
+        exit 2
+      fi
+      input=$1
+      shift
+      ;;
+  esac
+done
+
+if [[ -z $from || -z $to ]]; then
+  usage >&2
+  exit 2
+fi
+
+mode=$(tw_detect_mode "$from" "$to") || exit $?
+tw_validate_window "$from" "$to" "$mode" || exit $?
+
+input=${input:--}
+
+if [[ $input != "-" && ! -r $input ]]; then
+  tw_usage_error "cannot read input: $input"
+  exit 2
+fi
+
+if [[ $output == "-" ]]; then
+  if [[ $input == "-" ]]; then
+    filter_log
+  else
+    filter_log "$input"
+  fi
+  exit 0
+fi
+
+if [[ $input == "-" ]]; then
+  filter_log > "$output"
+else
+  filter_log "$input" > "$output"
+fi
