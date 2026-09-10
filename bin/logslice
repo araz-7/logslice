@@ -134,8 +134,13 @@ if [[ $output == "-" ]]; then
   exit 0
 fi
 
+tmp=$(mktemp "${TMPDIR:-/tmp}/logslice.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+
 if [[ $input == "-" ]]; then
-  filter_log > "$output"
+  filter_log > "$tmp"
 else
-  filter_log "$input" > "$output"
+  filter_log "$input" > "$tmp"
 fi
+
+mv -- "$tmp" "$output"

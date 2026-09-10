@@ -64,3 +64,17 @@ plain text
 LOG
 diff -u "$TMP/unmatched.expected" "$TMP/unmatched.out" || fail 'keep unmatched'
 pass 'keep unmatched'
+
+set +e
+"$RUN" --from 2025-03-01T11:00:00Z --to 2025-03-01T10:00:00Z --input "$TMP/iso.log" >/dev/null 2>&1
+status=$?
+set -e
+[[ $status -eq 2 ]] || fail "invalid window exit $status"
+pass 'invalid window'
+
+set +e
+"$RUN" --from 2025-03-01T10:00:00Z --to 2025-03-01T11:00:00Z --input "$TMP/missing.log" >/dev/null 2>&1
+status=$?
+set -e
+[[ $status -eq 2 ]] || fail "missing input exit $status"
+pass 'missing input'
